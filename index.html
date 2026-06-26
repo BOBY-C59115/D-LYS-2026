@@ -100,6 +100,15 @@ nav::-webkit-scrollbar{display:none;}
 .memname{font-weight:700;font-size:14px;}
 .memtel{font-size:11.5px;color:var(--td);}
 .memnote{font-size:11.5px;color:var(--td);margin-bottom:12px;line-height:1.5;}
+.stat-row{display:flex;gap:8px;flex-wrap:wrap;}
+.stat-card{flex:1;min-width:90px;background:var(--bc);border:1px solid var(--bb);border-radius:var(--rs);padding:12px 8px;text-align:center;}
+.stat-card .n{display:block;font-family:'Bebas Neue',sans-serif;font-size:24px;color:var(--j);line-height:1;}
+.stat-card .l{display:block;font-size:10.5px;color:var(--td);margin-top:4px;}
+.catbar-row{margin-bottom:12px;}
+.catbar-label{display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:4px;}
+.catbar-label span:last-child{color:var(--td);font-weight:800;}
+.catbar-track{height:12px;background:var(--bh);border-radius:7px;overflow:hidden;}
+.catbar-fill{height:100%;border-radius:7px;}
 .ov{position:fixed;inset:0;background:rgba(2,6,16,.78);z-index:300;display:none;align-items:flex-end;justify-content:center;}
 .ov.show{display:flex;}
 @media(min-width:600px){.ov{align-items:center;}}
@@ -119,6 +128,7 @@ textarea.fi{resize:vertical;min-height:54px;}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--j);color:var(--b);padding:11px 18px;border-radius:30px;font-weight:700;font-size:13px;z-index:500;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.4);max-width:90vw;text-align:center;}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(-6px);}
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 </head>
 <body>
 
@@ -177,12 +187,18 @@ textarea.fi{resize:vertical;min-height:54px;}
   <div class="subnav">
     <button class="subnavbtn active" id="stb-taches" onclick="setSettingsTab('taches')">📋 Tâches</button>
     <button class="subnavbtn" id="stb-membres" onclick="setSettingsTab('membres')">👥 Membres</button>
+    <button class="subnavbtn" id="stb-bilan" onclick="setSettingsTab('bilan')">📊 Bilan</button>
   </div>
   <div id="settings-taches"></div>
   <div id="settings-membres" style="display:none">
     <div class="memnote">Annuaire des membres officiels du club (lecture seule). Pour modifier un membre, utilise l'application Agenda.</div>
     <input class="fi" id="memSearch" placeholder="Rechercher un membre…" oninput="renderMembres()" style="margin-bottom:12px">
     <div id="membresList"></div>
+  </div>
+  <div id="settings-bilan" style="display:none">
+    <button class="bp" id="btn-export-excel" style="width:100%;margin-bottom:16px">📊 Télécharger le bilan en Excel</button>
+    <div class="stat-row" id="bilan-cards"></div>
+    <div id="bilan-cat-list" style="margin-top:16px"></div>
   </div>
 </div>
 
@@ -460,8 +476,10 @@ window.setSettingsTab=(t)=>{
 function renderSettingsTab(){
   document.getElementById("settings-taches").style.display=settingsTab==="taches"?"block":"none";
   document.getElementById("settings-membres").style.display=settingsTab==="membres"?"block":"none";
+  document.getElementById("settings-bilan").style.display=settingsTab==="bilan"?"block":"none";
   if(settingsTab==="taches")renderAdminTasks();
   if(settingsTab==="membres")renderMembres();
+  if(settingsTab==="bilan")renderBilanDlys();
 }
 
 // ═══ CHARGEMENT MEMBRES (interne, jamais listé avant connexion) ═══
@@ -699,6 +717,294 @@ window.deleteTache=(id,nom)=>{
     showT("Tâche supprimée.");
   });
 };
+
+// ═══ BILAN : stats simples dans l'appli ═══
+function dlysStats(){
+  const ids=Object.keys(TA);
+  let totalMax=0,totalFilled=0;
+  const catStats={}; MAIN_CATS.forEach(c=>catStats[c.key]={count:0,filled:0,max:0,label:c.label,icon:c.icon});
+  ids.forEach(id=>{
+    const t=TA[id];
+    const filled=Object.keys(t.benevoles||{}).length;
+    const max=t.max||6;
+    totalMax+=max; totalFilled+=filled;
+    const mc=getMainCat(t);
+    if(!catStats[mc])catStats[mc]={count:0,filled:0,max:0,label:mc,icon:"🎯"};
+    catStats[mc].count++; catStats[mc].filled+=filled; catStats[mc].max+=max;
+  });
+  return {ids, totalMax, totalFilled, totalFree:totalMax-totalFilled, catStats,
+    tauxGlobal: totalMax? Math.round(totalFilled/totalMax*100):0};
+}
+function renderBilanDlys(){
+  const s=dlysStats();
+  document.getElementById("bilan-cards").innerHTML=`
+    <div class="stat-card"><span class="n">${s.ids.length}</span><span class="l">tâches</span></div>
+    <div class="stat-card"><span class="n">${s.totalFilled}</span><span class="l">places pourvues</span></div>
+    <div class="stat-card"><span class="n">${s.totalFree}</span><span class="l">places libres</span></div>
+    <div class="stat-card"><span class="n">${s.tauxGlobal}%</span><span class="l">taux de remplissage</span></div>
+  `;
+  const cats=MAIN_CATS.map(c=>s.catStats[c.key]).filter(c=>c&&c.count);
+  document.getElementById("bilan-cat-list").innerHTML=cats.map(c=>{
+    const pct=c.max?Math.round(c.filled/c.max*100):0;
+    const color=pct>=80?"var(--V)":pct>=30?"var(--O)":"var(--R)";
+    return `<div class="catbar-row"><div class="catbar-label"><span>${c.icon} ${esc(c.label)}</span><span>${c.filled}/${c.max} (${pct}%)</span></div><div class="catbar-track"><div class="catbar-fill" style="width:${pct}%;background:${color}"></div></div></div>`;
+  }).join("");
+}
+
+// ═══ EXPORT EXCEL STYLISÉ (.xlsx via ExcelJS) ═══
+const XC={
+  navy:"FF08101F", fluo:"FFCCFF00", fluoDim:"FFAADD00", white:"FFFFFFFF", gris:"FF5577AA",
+  saugeLight:"FFE3F6EC", saugeDark:"FF1E7A4C",
+  rougeLight:"FFFDEDEB", rouge:"FFE74C3C",
+  orLight:"FFFFF3D6", orDark:"FF8A5A00",
+  blueLight:"FFDCE4F0", neutralLight:"FFEEEFE6"
+};
+function xTitleCase(s){
+  if(!s)return s;
+  return s.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu,(m,sep,ch)=>sep+ch.toUpperCase());
+}
+function xFill(ws,r1,c1,r2,c2,argb){
+  for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++){ws.getCell(r,c).fill={type:"pattern",pattern:"solid",fgColor:{argb}};}
+}
+function xBand(ws,lastCol,lines){
+  lines.forEach((line,i)=>{
+    const r=i+1;
+    xFill(ws,r,1,r,lastCol,XC.navy);
+    ws.mergeCells(r,1,r,lastCol-1);
+    const cell=ws.getCell(r,1);
+    cell.value=line.text; cell.font=line.font;
+    cell.alignment={horizontal:"left",vertical:"middle",indent:1};
+    ws.getRow(r).height=i===0?24:18;
+  });
+  return lines.length;
+}
+function xKpiCard(ws,r,c,icon,value,label,fillArgb,textArgb){
+  ws.mergeCells(r,c,r,c+1);
+  const ic=ws.getCell(r,c); ic.value=icon; ic.font={size:18}; ic.alignment={horizontal:"center",vertical:"middle"};
+  xFill(ws,r,c,r,c+1,fillArgb);
+  ws.mergeCells(r+1,c,r+2,c+1);
+  const nc=ws.getCell(r+1,c); nc.value=value; nc.font={bold:true,size:24,color:{argb:textArgb}}; nc.alignment={horizontal:"center",vertical:"middle"};
+  xFill(ws,r+1,c,r+2,c+1,fillArgb);
+  ws.mergeCells(r+3,c,r+3,c+1);
+  const lc=ws.getCell(r+3,c); lc.value=label; lc.font={bold:true,size:9,color:{argb:XC.gris}}; lc.alignment={horizontal:"center",vertical:"middle",wrapText:true};
+  xFill(ws,r+3,c,r+3,c+1,fillArgb);
+  ws.getRow(r+1).height=26; ws.getRow(r+3).height=24;
+}
+function xHeaderRow(ws,r,c1,headers){
+  headers.forEach((h,i)=>{
+    const cell=ws.getCell(r,c1+i);
+    cell.value=h; cell.font={bold:true,color:{argb:XC.fluo}}; cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:XC.navy}};
+    cell.alignment={horizontal:"left",vertical:"middle"};
+  });
+  ws.getRow(r).height=20;
+}
+
+function chartPieDlys(filled,free){
+  const c=document.createElement("canvas"); c.width=380; c.height=260;
+  const ctx=c.getContext("2d");
+  ctx.fillStyle="#FFFFFF"; ctx.fillRect(0,0,c.width,c.height);
+  ctx.font="bold 15px Arial"; ctx.fillStyle="#08101F"; ctx.textAlign="center";
+  ctx.fillText("✅ Places pourvues vs 🆓 Libres", c.width/2, 24);
+  const total=filled+free, cx=c.width/2, cy=130, r=85;
+  if(total===0){
+    ctx.font="13px Arial"; ctx.fillStyle="#5577AA";
+    ctx.fillText("Aucune tâche pour le moment", cx, cy);
+  }else{
+    const segs=[{label:"Pourvues",value:filled,color:"#3BB273"},{label:"Libres",value:free,color:"#E74C3C"}].filter(s=>s.value>0);
+    let start=-Math.PI/2;
+    segs.forEach(seg=>{
+      const slice=seg.value/total*Math.PI*2;
+      ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,r,start,start+slice); ctx.closePath();
+      ctx.fillStyle=seg.color; ctx.fill();
+      start+=slice;
+    });
+    let lx=40;
+    segs.forEach(seg=>{
+      const pct=Math.round(seg.value/total*100);
+      ctx.fillStyle=seg.color; ctx.fillRect(lx,232,14,14);
+      ctx.fillStyle="#08101F"; ctx.font="13px Arial"; ctx.textAlign="left";
+      const txt=seg.label+" : "+seg.value+" ("+pct+"%)";
+      ctx.fillText(txt, lx+20, 243);
+      lx += ctx.measureText(txt).width + 50;
+    });
+  }
+  return c.toDataURL("image/png").split(",")[1];
+}
+function chartCatBars(catStats){
+  const cats=MAIN_CATS.map(c=>catStats[c.key]).filter(c=>c&&c.count);
+  const rowH=30, top=46, w=700, h=top+Math.max(1,cats.length)*rowH+20;
+  const c=document.createElement("canvas"); c.width=w; c.height=h;
+  const ctx=c.getContext("2d");
+  ctx.fillStyle="#FFFFFF"; ctx.fillRect(0,0,w,h);
+  ctx.font="bold 15px Arial"; ctx.fillStyle="#08101F"; ctx.textAlign="center";
+  ctx.fillText("🎯 Taux de remplissage par catégorie", w/2, 24);
+  if(!cats.length){
+    ctx.font="13px Arial"; ctx.fillStyle="#5577AA";
+    ctx.fillText("Aucune tâche pour le moment", w/2, 60);
+    return c.toDataURL("image/png").split(",")[1];
+  }
+  const sorted=cats.slice().sort((a,b)=>(b.filled/b.max)-(a.filled/a.max));
+  const labelW=260, barAreaW=w-labelW-90, barX=labelW;
+  sorted.forEach((cat,i)=>{
+    const y=top+i*rowH;
+    const pct=cat.max?cat.filled/cat.max:0;
+    const color = pct>=0.8?"#3BB273":pct>=0.3?"#F7B902":"#E74C3C";
+    ctx.font="13px Arial"; ctx.fillStyle="#08101F"; ctx.textAlign="right";
+    ctx.fillText(cat.icon+" "+cat.label, labelW-10, y+rowH/2+4);
+    const bw=Math.max(4, pct*barAreaW);
+    ctx.fillStyle=color; ctx.fillRect(barX, y+6, bw, rowH-14);
+    ctx.fillStyle="#08101F"; ctx.font="bold 12px Arial"; ctx.textAlign="left";
+    ctx.fillText(cat.filled+"/"+cat.max+" ("+Math.round(pct*100)+"%)", barX+bw+8, y+rowH/2+4);
+  });
+  return c.toDataURL("image/png").split(",")[1];
+}
+
+function buildVolunteerIndex(){
+  const idx={};
+  Object.entries(TA).forEach(([tid,t])=>{
+    Object.entries(t.benevoles||{}).forEach(([mid,b])=>{
+      if(!idx[mid])idx[mid]={label:xTitleCase(b.pseudo||b.prenom)+" "+xTitleCase(b.nom||""), tasks:[]};
+      idx[mid].tasks.push(t.nom);
+    });
+  });
+  return Object.values(idx).sort((a,b)=>b.tasks.length-a.tasks.length);
+}
+
+async function buildAndDownloadDlysExcel(){
+  const wb=new ExcelJS.Workbook();
+  wb.creator="Lys Cyclo"; wb.created=new Date();
+  const s=dlysStats();
+  const now=new Date();
+  const genDate=now.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"})+" à "+now.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
+
+  /* SHEET 1 : Tableau de bord */
+  const dash=wb.addWorksheet("Tableau de bord",{views:[{showGridLines:false}],pageSetup:{fitToPage:true,fitToWidth:1,fitToHeight:0,orientation:"landscape"}});
+  [3,15,13,13,13,13,13,13,13,3,3,28,10].forEach((w,i)=>{dash.getColumn(i+1).width=w;});
+  xBand(dash,10,[
+    {text:"🚧 D'LYS 2026 — Bilan du bénévolat", font:{bold:true,size:16,color:{argb:XC.fluo}}},
+    {text:"Appel à bénévoles — Dimanche 30 août 2026", font:{bold:true,size:11,color:{argb:XC.white}}},
+    {text:"📸 Photo de l'instant T — bilan généré le "+genDate, font:{size:9.5,color:{argb:XC.fluoDim}}}
+  ]);
+  dash.getRow(5).height=6;
+
+  xKpiCard(dash,7,2,"📋",s.ids.length,"tâches au total",XC.blueLight,XC.navy);
+  xKpiCard(dash,7,4,"✅",s.totalFilled,"places pourvues",XC.saugeLight,XC.saugeDark);
+  xKpiCard(dash,7,6,"🆓",s.totalFree,"places libres",XC.rougeLight,XC.rouge);
+  xKpiCard(dash,7,8,"🎯",s.tauxGlobal+"%","taux de remplissage",XC.orLight,XC.orDark);
+  dash.getRow(11).height=7;
+
+  // catégorie la moins pourvue (alerte)
+  const catsArr=MAIN_CATS.map(c=>s.catStats[c.key]).filter(c=>c&&c.count);
+  let nextRow=13;
+  if(catsArr.length){
+    const worst=catsArr.slice().sort((a,b)=>(a.filled/a.max)-(b.filled/b.max))[0];
+    const pctWorst=worst.max?Math.round(worst.filled/worst.max*100):0;
+    dash.mergeCells(12,2,12,9);
+    xFill(dash,12,2,12,9,XC.orLight);
+    const c=dash.getCell(12,2);
+    c.value="⚠️ Catégorie la moins pourvue : "+worst.icon+" "+worst.label+" ("+pctWorst+"% rempli)";
+    c.font={bold:true,size:11,color:{argb:XC.orDark}};
+    c.alignment={horizontal:"center",vertical:"middle"};
+    dash.getRow(12).height=22;
+    nextRow=14;
+  }
+
+  xHeaderRow(dash,1,12,["Statut","Nombre"]);
+  dash.getCell(2,12).value="Pourvues"; dash.getCell(2,13).value=s.totalFilled;
+  dash.getCell(3,12).value="Libres"; dash.getCell(3,13).value=s.totalFree;
+
+  xHeaderRow(dash,5,12,["Catégorie","Remplissage %"]);
+  catsArr.forEach((cat,i)=>{
+    dash.getCell(6+i,12).value=cat.icon+" "+cat.label;
+    dash.getCell(6+i,13).value=cat.max?Math.round(cat.filled/cat.max*100):0;
+  });
+
+  const pieId=wb.addImage({base64:chartPieDlys(s.totalFilled,s.totalFree),extension:"png"});
+  dash.addImage(pieId,{tl:{col:1,row:nextRow-1},ext:{width:330,height:225}});
+  const barId=wb.addImage({base64:chartCatBars(s.catStats),extension:"png"});
+  dash.addImage(barId,{tl:{col:5,row:nextRow-1},ext:{width:330,height:Math.max(225,46+catsArr.length*30+20)}});
+  const afterCharts=nextRow+Math.max(13, Math.ceil((46+catsArr.length*30+20)/20)+2);
+
+  dash.mergeCells(afterCharts,2,afterCharts,9);
+  const foot=dash.getCell(afterCharts,2);
+  foot.value="💻 Inscriptions bénévoles mises à jour en direct sur l'appli D'LYS 2026 — partage le lien pour recruter !";
+  foot.font={italic:true,size:9.5,color:{argb:XC.gris}};
+  foot.alignment={horizontal:"center"};
+
+  /* SHEET 2 : Tâches */
+  const wsT=wb.addWorksheet("Tâches",{views:[{showGridLines:false}],pageSetup:{fitToPage:true,fitToWidth:1,fitToHeight:0}});
+  [3,16,28,20,16,12,28,3].forEach((w,i)=>wsT.getColumn(i+1).width=w);
+  xBand(wsT,7,[
+    {text:"📋 Liste des tâches", font:{bold:true,size:14,color:{argb:XC.fluo}}},
+    {text:s.ids.length+" tâche(s) — "+s.totalFilled+"/"+s.totalMax+" places pourvues", font:{size:10,color:{argb:XC.white}}}
+  ]);
+  wsT.getRow(3).height=6;
+  xHeaderRow(wsT,4,2,["Catégorie","Tâche","Lieu / Date","Horaires","Places","Bénévoles"]);
+  let r=5;
+  const sortedIds=s.ids.slice().sort((a,b)=>a.localeCompare(b));
+  sortedIds.forEach(id=>{
+    const t=TA[id];
+    const filled=Object.keys(t.benevoles||{}).length, max=t.max||6;
+    const bg = filled>=max ? XC.saugeLight : filled===0 ? XC.rougeLight : XC.orLight;
+    const mc=MAIN_CATS.find(c=>c.key===getMainCat(t));
+    const catLabel=(mc?mc.icon+" "+mc.label:t.cat||"")+(getMainCat(t)==="flechage"?" — "+getDiscipline(t):"");
+    const lieuDate=[t.lieuRdv, t.date].filter(x=>x&&x!=="à définir").join(" · ");
+    const heures=[t.hRdv?"RDV "+t.hRdv:"", t.hDebut&&t.hDebut!=="à définir"?t.hDebut:"", t.hFin&&t.hFin!=="à définir"?"→ "+t.hFin:""].filter(Boolean).join(" ");
+    const benevolesTxt=Object.values(t.benevoles||{}).map(b=>xTitleCase(b.pseudo||b.prenom)+" "+xTitleCase((b.nom||"")[0]||"")+".").join(", ")||"—";
+    wsT.getCell(r,2).value=catLabel;
+    wsT.getCell(r,3).value=t.nom;
+    wsT.getCell(r,4).value=lieuDate||"à définir";
+    wsT.getCell(r,5).value=heures||"à définir";
+    wsT.getCell(r,6).value=filled+"/"+max;
+    wsT.getCell(r,7).value=benevolesTxt;
+    xFill(wsT,r,2,r,7,bg);
+    r++;
+  });
+
+  /* SHEET 3 : Bénévoles */
+  const volIdx=buildVolunteerIndex();
+  const wsB=wb.addWorksheet("Bénévoles",{views:[{showGridLines:false}],pageSetup:{fitToPage:true,fitToWidth:1,fitToHeight:0}});
+  [3,26,16,50,3].forEach((w,i)=>wsB.getColumn(i+1).width=w);
+  xBand(wsB,5,[
+    {text:"🙋 Bénévoles inscrits", font:{bold:true,size:14,color:{argb:XC.fluo}}},
+    {text:volIdx.length+" bénévole(s) mobilisé(s)", font:{size:10,color:{argb:XC.white}}}
+  ]);
+  wsB.getRow(3).height=6;
+  xHeaderRow(wsB,4,2,["Bénévole","Nb. de tâches","Tâches"]);
+  if(volIdx.length){
+    volIdx.forEach((v,i)=>{
+      const rr=5+i;
+      wsB.getCell(rr,2).value=v.label;
+      wsB.getCell(rr,3).value=v.tasks.length;
+      wsB.getCell(rr,4).value=v.tasks.join(", ");
+      xFill(wsB,rr,2,rr,4, v.tasks.length>=3?XC.saugeLight:XC.neutralLight);
+    });
+  }else{
+    wsB.mergeCells(5,2,5,4);
+    wsB.getCell(5,2).value="Aucun bénévole inscrit pour le moment";
+    wsB.getCell(5,2).font={italic:true,color:{argb:XC.gris}};
+    xFill(wsB,5,2,5,4,XC.neutralLight);
+  }
+
+  const buffer=await wb.xlsx.writeBuffer();
+  const blob=new Blob([buffer],{type:"application/octet-stream"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url; a.download="Bilan_DLYS_2026.xlsx";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+document.getElementById("btn-export-excel").addEventListener("click", async ()=>{
+  if(!window.ExcelJS){showT("Le module Excel n'a pas pu se charger (vérifie ta connexion)");return;}
+  showT("Préparation du fichier…");
+  try{
+    await buildAndDownloadDlysExcel();
+    showT("Fichier Excel téléchargé ! 📊");
+  }catch(err){
+    console.error(err);
+    showT("Erreur lors de la génération du fichier");
+  }
+});
 
 // ═══ DÉMARRAGE ═══
 window.addEventListener("load",()=>{

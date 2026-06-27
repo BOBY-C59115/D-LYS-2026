@@ -80,6 +80,10 @@ nav::-webkit-scrollbar{display:none;}
 .slotx{background:none;border:none;color:var(--td);font-size:13px;line-height:1;padding:0 2px;}
 .slotx:hover{color:var(--R);}
 .slot-empty{border:1px dashed var(--bb);color:var(--td);background:none;}
+.addext-row{display:flex;gap:6px;margin-bottom:10px;}
+.addext-input{flex:1;padding:8px 10px;border-radius:var(--rs);border:1px solid var(--bb);background:var(--bc);color:var(--t);font-size:13px;}
+.addext-input:focus{outline:none;border-color:var(--j);}
+.addext-btn{background:var(--j);color:var(--b);border:none;border-radius:var(--rs);padding:8px 16px;font-weight:700;font-size:15px;flex-shrink:0;}
 .btnrow{display:flex;gap:8px;}
 .bp{flex:1;background:var(--j);color:var(--b);border:none;border-radius:var(--rs);padding:12px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:14px;letter-spacing:.5px;text-transform:uppercase;}
 .bp:active{background:var(--jd);}
@@ -352,7 +356,7 @@ function legacyToMain(cat,nom){
 function getMainCat(t){return t.mainCat||legacyToMain(t.cat,t.nom).mainCat;}
 function getDiscipline(t){if(t.discipline)return t.discipline;return legacyToMain(t.cat,t.nom).discipline||"VTT";}
 
-function initials(prenom,nom){return((prenom||"?")[0]+(nom||"?")[0]).toUpperCase();}
+function initials(prenom,nom){if(!nom)return (prenom||"??").slice(0,2).toUpperCase();return((prenom||"?")[0]+(nom||"?")[0]).toUpperCase();}
 function esc(s){return(s||"").toString().replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m]));}
 function normPhone(raw){
   let s=(raw||"").trim();
@@ -578,9 +582,13 @@ function tacheCardHTML(id,t,opts){
   let slotsHTML="";
   Object.entries(benev).forEach(([mid,b])=>{
     const canRemove=isAdmin||(CU&&mid===CU.id);
-    slotsHTML+=`<div class="slot${CU&&mid===CU.id?' me':''}"><div class="slotav">${initials(b.prenom,b.nom)}</div><span>${esc(b.pseudo||b.prenom)} ${esc((b.nom||"")[0]||"")}.</span>${canRemove?`<button class="slotx" onclick="event.stopPropagation();removeBenevole('${id}','${mid}','${esc(b.pseudo||b.prenom)}')">✕</button>`:""}</div>`;
+    const extTag=b.external?"🤝 ":"";
+    const nameLabel=esc(b.pseudo||b.prenom)+(b.nom?" "+esc(b.nom[0])+".":"");
+    slotsHTML+=`<div class="slot${CU&&mid===CU.id?' me':''}"><div class="slotav">${initials(b.prenom,b.nom)}</div><span>${extTag}${nameLabel}</span>${canRemove?`<button class="slotx" onclick="event.stopPropagation();removeBenevole('${id}','${mid}','${esc(b.pseudo||b.prenom)}')">✕</button>`:""}</div>`;
   });
   for(let i=filled;i<max;i++){slotsHTML+='<div class="slot slot-empty">— Libre —</div>';}
+
+  const addExtHTML=isAdmin&&filled<max?`<div class="addext-row"><input type="text" class="addext-input" id="addext-${id}" placeholder="Nom ou pseudo (bénévole externe)" onkeydown="if(event.key==='Enter'){event.preventDefault();addExternalBenevole('${id}');}"><button class="addext-btn" onclick="event.stopPropagation();addExternalBenevole('${id}')">➕</button></div>`:"";
 
   let actionHTML="";
   if(meIn){
@@ -600,6 +608,7 @@ function tacheCardHTML(id,t,opts){
     ${t.comment?`<div class="tccomment">💬 ${esc(t.comment)}</div>`:""}
     <div class="pbar"><i style="width:${pct}%"></i></div>
     <div class="slots">${slotsHTML}</div>
+    ${addExtHTML}
     ${actionHTML}
   </div>`;
 }
@@ -651,6 +660,20 @@ window.inscrire=async(id)=>{
   if(benev[CU.id]){showT("Tu es déjà inscrit(e) à cette tâche !");return;}
   await update(ref(db,"dlys2026/taches/"+id+"/benevoles"),{[CU.id]:{prenom:CU.prenom,nom:CU.nom,pseudo:CU.pseudo||"",tel:CU.tel||"",ts:Date.now()}});
   showT("Inscription enregistrée, merci ! 🎉");
+};
+window.addExternalBenevole=async(id)=>{
+  const isAdmin=CU&&(CU.role==="admin"||CU.role==="superviseur");
+  if(!isAdmin)return;
+  const input=document.getElementById("addext-"+id);
+  const name=(input?input.value:"").trim();
+  if(!name){showT("Indique un nom ou un pseudo.");return;}
+  const t=TA[id];if(!t)return;
+  const benev=t.benevoles||{};
+  if(Object.keys(benev).length>=(t.max||6)){showT("Désolé, cette tâche est complète !");return;}
+  const extId="ext_"+Date.now()+"_"+Math.random().toString(36).slice(2,7);
+  await update(ref(db,"dlys2026/taches/"+id+"/benevoles"),{[extId]:{prenom:name,nom:"",external:true,addedBy:CU.id,ts:Date.now()}});
+  if(input)input.value="";
+  showT("Bénévole ajouté ! 🤝");
 };
 window.removeBenevole=(id,mid,label)=>{
   askConfirm("Désinscription","Retirer "+label+" de cette tâche ?",async()=>{
@@ -863,7 +886,7 @@ function buildVolunteerIndex(){
   const idx={};
   Object.entries(TA).forEach(([tid,t])=>{
     Object.entries(t.benevoles||{}).forEach(([mid,b])=>{
-      if(!idx[mid])idx[mid]={label:xTitleCase(b.pseudo||b.prenom)+" "+xTitleCase(b.nom||""), tasks:[]};
+      if(!idx[mid])idx[mid]={label:(xTitleCase(b.pseudo||b.prenom)+" "+xTitleCase(b.nom||"")).trim(), tasks:[]};
       idx[mid].tasks.push(t.nom);
     });
   });
@@ -950,7 +973,7 @@ async function buildAndDownloadDlysExcel(){
     const catLabel=(mc?mc.icon+" "+mc.label:t.cat||"")+(getMainCat(t)==="flechage"?" — "+getDiscipline(t):"");
     const lieuDate=[t.lieuRdv, t.date].filter(x=>x&&x!=="à définir").join(" · ");
     const heures=[t.hRdv?"RDV "+t.hRdv:"", t.hDebut&&t.hDebut!=="à définir"?t.hDebut:"", t.hFin&&t.hFin!=="à définir"?"→ "+t.hFin:""].filter(Boolean).join(" ");
-    const benevolesTxt=Object.values(t.benevoles||{}).map(b=>xTitleCase(b.pseudo||b.prenom)+" "+xTitleCase((b.nom||"")[0]||"")+".").join(", ")||"—";
+    const benevolesTxt=Object.values(t.benevoles||{}).map(b=>{const full=xTitleCase(b.pseudo||b.prenom);return b.nom?full+" "+xTitleCase(b.nom[0])+".":full;}).join(", ")||"—";
     wsT.getCell(r,2).value=catLabel;
     wsT.getCell(r,3).value=t.nom;
     wsT.getCell(r,4).value=lieuDate||"à définir";

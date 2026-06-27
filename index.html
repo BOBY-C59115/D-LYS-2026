@@ -254,6 +254,21 @@ textarea.fi{resize:vertical;min-height:54px;}
   <div class="btnrow"><button class="bs" onclick="closeOv('ovConfirm')">Annuler</button><button class="bd" id="covOk">Confirmer</button></div>
 </div></div>
 
+<!-- CONFLIT D'HORAIRE -->
+<div class="ov" id="ovConflict"><div class="modal">
+  <div class="mtitle">⏰ Petit souci d'horaire ?</div>
+  <div class="cmsg" id="conflictMsg"></div>
+  <div class="btnrow">
+    <button class="bs" onclick="closeOv('ovConflict')">Non, annuler</button>
+    <button class="bp" onclick="confirmConflictYes()">Oui, quand même</button>
+  </div>
+  <div style="margin-top:18px;border-top:1px solid var(--bb);padding-top:14px;">
+    <label class="fl">Ou c'est en fait pour un(e) ami(e) qui n'est pas inscrit(e) ?</label>
+    <input class="fi" id="conflictAmiName" placeholder="Son nom ou pseudo" style="margin-top:6px">
+    <button class="bp" style="width:100%;margin-top:10px" onclick="confirmConflictAmi()">🤝 Inscrire cette personne à la place</button>
+  </div>
+</div></div>
+
 <!-- WHO AM I -->
 <div class="ov" id="ovWho"><div class="modal">
   <div class="mtitle">👤 <span id="whoName"></span></div>
@@ -653,13 +668,64 @@ function renderMembres(){
 }
 
 // ═══ INSCRIPTION / DÉSINSCRIPTION ═══
-window.inscrire=async(id)=>{
+function parseHeure(str){
+  if(!str||str==="à définir")return null;
+  const m=String(str).match(/(\d{1,2})h(\d{2})?/);
+  if(!m)return null;
+  return parseInt(m[1],10)*60+(m[2]?parseInt(m[2],10):0);
+}
+function getTimeRange(t){
+  const d1=parseHeure(t.hDebut),d2=parseHeure(t.hFin);
+  if(d1!=null&&d2!=null)return[d1,d2];
+  const rdv=parseHeure(t.hRdv);
+  if(rdv!=null)return[rdv,rdv];
+  return null;
+}
+function tasksConflict(t1,t2){
+  if(t1.date&&t2.date&&t1.date!=="à définir"&&t2.date!=="à définir"&&t1.date!==t2.date)return false;
+  const r1=getTimeRange(t1),r2=getTimeRange(t2);
+  if(!r1||!r2)return false;
+  return r1[0]<r2[1]&&r2[0]<r1[1];
+}
+let conflictPending=null;
+window.inscrire=(id)=>{
+  const t=TA[id];if(!t||!CU)return;
+  const myOtherIds=Object.keys(TA).filter(tid=>tid!==id&&TA[tid].benevoles&&TA[tid].benevoles[CU.id]);
+  const conflictId=myOtherIds.find(tid=>tasksConflict(t,TA[tid]));
+  if(!conflictId){doInscrire(id);return;}
+  const ct=TA[conflictId];
+  conflictPending=id;
+  const heureTxt=[ct.hDebut&&ct.hDebut!=="à définir"?ct.hDebut:"",ct.hFin&&ct.hFin!=="à définir"?"→ "+ct.hFin:""].filter(Boolean).join(" ");
+  document.getElementById("conflictMsg").innerHTML=
+    "Tu es déjà inscrit(e) "+(ct.date&&ct.date!=="à définir"?"<b>"+esc(ct.date)+"</b> ":"")+(heureTxt?"de <b>"+esc(heureTxt)+"</b> ":"")+"pour : <b>"+esc(ct.nom)+"</b>.<br><br>Cette nouvelle tâche a lieu au même moment — tu ne peux pas être à deux endroits en même temps ! 😅<br><br>Si tu sais que c'est compatible (ex : Caisse + Café), tu peux valider quand même.";
+  document.getElementById("conflictAmiName").value="";
+  openOv("ovConflict");
+};
+async function doInscrire(id){
   const t=TA[id];if(!t)return;
   const benev=t.benevoles||{};
   if(Object.keys(benev).length>=(t.max||6)){showT("Désolé, cette tâche est complète !");return;}
   if(benev[CU.id]){showT("Tu es déjà inscrit(e) à cette tâche !");return;}
   await update(ref(db,"dlys2026/taches/"+id+"/benevoles"),{[CU.id]:{prenom:CU.prenom,nom:CU.nom,pseudo:CU.pseudo||"",tel:CU.tel||"",ts:Date.now()}});
   showT("Inscription enregistrée, merci ! 🎉");
+}
+window.confirmConflictYes=()=>{
+  closeOv("ovConflict");
+  if(conflictPending){doInscrire(conflictPending);conflictPending=null;}
+};
+window.confirmConflictAmi=async()=>{
+  const name=document.getElementById("conflictAmiName").value.trim();
+  if(!name){showT("Indique un nom ou un pseudo.");return;}
+  if(!conflictPending)return;
+  const id=conflictPending;
+  const t=TA[id];if(!t){closeOv("ovConflict");return;}
+  const benev=t.benevoles||{};
+  if(Object.keys(benev).length>=(t.max||6)){showT("Désolé, cette tâche est complète !");closeOv("ovConflict");conflictPending=null;return;}
+  const extId="ext_"+Date.now()+"_"+Math.random().toString(36).slice(2,7);
+  await update(ref(db,"dlys2026/taches/"+id+"/benevoles"),{[extId]:{prenom:name,nom:"",external:true,addedBy:CU.id,ts:Date.now()}});
+  showT("Inscription enregistrée pour "+name+" ! 🤝");
+  closeOv("ovConflict");
+  conflictPending=null;
 };
 window.addExternalBenevole=async(id)=>{
   const isAdmin=CU&&(CU.role==="admin"||CU.role==="superviseur");
